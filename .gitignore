@@ -91,5 +91,8 @@ credentials.json
 *.key
 .credentials
 
+# Local installers
+*.exe
+
 # Local Timesheet data — never commit employee records or the SQLite database.
 /data/

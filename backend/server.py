@@ -31,11 +31,12 @@ db = client[os.environ['DB_NAME']]
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
 JWT_ALGORITHM = "HS256"
-ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@timesheet.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
-RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
-SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
-FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+# `or` so that variables set but left blank on the host fall back to defaults.
+ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL") or "admin@timesheet.com").lower().strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or "admin123"
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY") or ""
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL") or "onboarding@resend.dev"
+FRONTEND_URL = (os.environ.get("FRONTEND_URL") or "http://localhost:3000").rstrip("/")
 
 resend.api_key = RESEND_API_KEY
 
@@ -47,6 +48,53 @@ api_router = APIRouter(prefix="/api")
 scheduler = AsyncIOScheduler(timezone="UTC")
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+
+# ---- Semiconductor domain catalog ----
+PHASES = [
+    {"key": "pre", "label": "Pre-Silicon"},
+    {"key": "post", "label": "Post-Silicon"},
+    {"key": "general", "label": "General"},
+]
+
+ACTIVITIES = [
+    # Pre-silicon
+    {"key": "arch", "label": "Architecture & Spec", "phase": "pre"},
+    {"key": "rtl", "label": "RTL Design", "phase": "pre"},
+    {"key": "dv", "label": "Design Verification", "phase": "pre"},
+    {"key": "formal", "label": "Formal Verification", "phase": "pre"},
+    {"key": "emulation", "label": "Emulation / FPGA Proto", "phase": "pre"},
+    {"key": "dft", "label": "DFT", "phase": "pre"},
+    {"key": "synthesis", "label": "Synthesis", "phase": "pre"},
+    {"key": "pd", "label": "Physical Design", "phase": "pre"},
+    {"key": "sta", "label": "STA / Timing Closure", "phase": "pre"},
+    {"key": "signoff", "label": "Power & Signoff", "phase": "pre"},
+    # Post-silicon
+    {"key": "bringup", "label": "Silicon Bring-up", "phase": "post"},
+    {"key": "validation", "label": "Post-Si Validation", "phase": "post"},
+    {"key": "characterization", "label": "Characterization", "phase": "post"},
+    {"key": "ate", "label": "ATE / Production Test", "phase": "post"},
+    {"key": "debug", "label": "Silicon Debug", "phase": "post"},
+    {"key": "fa", "label": "Failure Analysis", "phase": "post"},
+    {"key": "firmware", "label": "Firmware / Drivers", "phase": "post"},
+    {"key": "reliability", "label": "Reliability & Qual", "phase": "post"},
+    # General
+    {"key": "meetings", "label": "Meetings & Reviews", "phase": "general"},
+    {"key": "tools", "label": "EDA Tools / Flow / Infra", "phase": "general"},
+    {"key": "training", "label": "Training", "phase": "general"},
+]
+ACTIVITY_MAP = {a["key"]: a for a in ACTIVITIES}
+
+PROJECT_STAGES = [
+    {"key": "spec", "label": "Spec", "phase": "pre"},
+    {"key": "design", "label": "Design", "phase": "pre"},
+    {"key": "verification", "label": "Verification", "phase": "pre"},
+    {"key": "implementation", "label": "Implementation", "phase": "pre"},
+    {"key": "tapeout", "label": "Tape-out", "phase": "pre"},
+    {"key": "bringup", "label": "Bring-up", "phase": "post"},
+    {"key": "validation", "label": "Validation", "phase": "post"},
+    {"key": "production", "label": "Production", "phase": "post"},
+]
+STAGE_KEYS = tuple(s["key"] for s in PROJECT_STAGES)
 
 
 # ---- Helpers ----
@@ -140,11 +188,35 @@ class UpdateEmployeeRequest(BaseModel):
     active: Optional[bool] = None
 
 
+class Allocation(BaseModel):
+    project_id: Optional[str] = None
+    activity: str
+    hours: float = Field(..., gt=0, le=24)
+    note: Optional[str] = Field("", max_length=300)
+
+
 class DayEntry(BaseModel):
     date: str  # YYYY-MM-DD
     type: Literal["work", "leave", "holiday"] = "work"
-    hours: float = Field(..., ge=0, le=24)
+    hours: float = Field(0, ge=0, le=24)
     tasks: Optional[str] = ""
+    allocations: List[Allocation] = Field(default_factory=list, max_length=20)
+
+
+class ProjectCreate(BaseModel):
+    code: str = Field(..., min_length=1, max_length=24)
+    name: str = Field(..., min_length=1, max_length=100)
+    process_node: Optional[str] = Field("", max_length=24)
+    stage: Literal[STAGE_KEYS] = "spec"  # type: ignore[valid-type]
+    tapeout_date: Optional[str] = None
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    process_node: Optional[str] = Field(None, max_length=24)
+    stage: Optional[Literal[STAGE_KEYS]] = None  # type: ignore[valid-type]
+    tapeout_date: Optional[str] = None
+    active: Optional[bool] = None
 
 
 class SaveDayRequest(BaseModel):
@@ -264,6 +336,104 @@ async def delete_employee(employee_id: str, _: dict = Depends(require_admin)):
     return {"message": "Employee deleted"}
 
 
+# ---- Domain catalog & projects ----
+def _stage_phase(stage: str) -> str:
+    return next((s["phase"] for s in PROJECT_STAGES if s["key"] == stage), "pre")
+
+
+def _validate_optional_date(value: Optional[str], label: str) -> Optional[str]:
+    if not value:
+        return None
+    return parse_iso_date(value, label).isoformat()
+
+
+@api_router.get("/catalog")
+async def get_catalog(_: dict = Depends(get_current_user)):
+    return {"phases": PHASES, "activities": ACTIVITIES, "stages": PROJECT_STAGES}
+
+
+@api_router.get("/projects")
+async def list_projects(include_inactive: bool = False, _: dict = Depends(get_current_user)):
+    query = {} if include_inactive else {"active": True}
+    return await db.projects.find(query, {"_id": 0}).sort("code", 1).to_list(500)
+
+
+@api_router.post("/projects", status_code=201)
+async def create_project(payload: ProjectCreate, _: dict = Depends(require_admin)):
+    code = payload.code.strip().upper()
+    if await db.projects.find_one({"code": code}):
+        raise HTTPException(status_code=400, detail="Project code already exists")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "code": code,
+        "name": payload.name.strip(),
+        "process_node": (payload.process_node or "").strip(),
+        "stage": payload.stage,
+        "phase": _stage_phase(payload.stage),
+        "tapeout_date": _validate_optional_date(payload.tapeout_date, "tapeout_date"),
+        "active": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.projects.insert_one(dict(doc))
+    return doc
+
+
+@api_router.patch("/projects/{project_id}")
+async def update_project(project_id: str, payload: ProjectUpdate, _: dict = Depends(require_admin)):
+    update = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if "tapeout_date" in update:
+        update["tapeout_date"] = _validate_optional_date(update["tapeout_date"], "tapeout_date")
+    if "stage" in update:
+        update["phase"] = _stage_phase(update["stage"])
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    res = await db.projects.update_one({"id": project_id}, {"$set": update})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return await db.projects.find_one({"id": project_id}, {"_id": 0})
+
+
+@api_router.delete("/projects/{project_id}")
+async def delete_project(project_id: str, _: dict = Depends(require_admin)):
+    # Soft delete: logged hours keep their project code for reporting.
+    res = await db.projects.update_one({"id": project_id}, {"$set": {"active": False}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"message": "Project archived"}
+
+
+async def _resolve_allocations(allocations: List[Allocation]) -> List[dict]:
+    """Validate allocations and denormalize project code + phase for reporting."""
+    project_ids = {a.project_id for a in allocations if a.project_id}
+    projects = {}
+    if project_ids:
+        docs = await db.projects.find({"id": {"$in": list(project_ids)}}, {"_id": 0}).to_list(100)
+        projects = {p["id"]: p for p in docs}
+    resolved = []
+    for a in allocations:
+        activity = ACTIVITY_MAP.get(a.activity)
+        if not activity:
+            raise HTTPException(status_code=400, detail=f"Unknown activity: {a.activity}")
+        project = None
+        if a.project_id:
+            project = projects.get(a.project_id)
+            if not project:
+                raise HTTPException(status_code=400, detail="Unknown project")
+            if not project.get("active", True):
+                raise HTTPException(status_code=400, detail=f"Project {project['code']} is archived")
+        elif activity["phase"] != "general":
+            raise HTTPException(status_code=400, detail=f"{activity['label']} needs a project")
+        resolved.append({
+            "project_id": project["id"] if project else None,
+            "project_code": project["code"] if project else "",
+            "activity": activity["key"],
+            "phase": activity["phase"],
+            "hours": round(float(a.hours), 2),
+            "note": (a.note or "").strip(),
+        })
+    return resolved
+
+
 # ---- Timesheet helpers ----
 async def _get_or_create_week(employee_id: str, user: dict, ws: date) -> dict:
     existing = await db.timesheets.find_one({"employee_id": employee_id, "week_start": ws.isoformat()}, {"_id": 0})
@@ -313,12 +483,15 @@ def _render_day(d: date, i: int, leave_map: dict, existing_map: dict) -> dict:
         return {
             "date": ds, "day": DAY_NAMES[i], "type": "leave", "hours": 0,
             "tasks": f"{lv['leave_type'].title()} leave: {lv['reason']}",
-            "from_leave": True,
+            "allocations": [], "from_leave": True,
         }
     if ds in existing_map:
         e = existing_map[ds]
-        return {"date": ds, "day": DAY_NAMES[i], "type": e.get("type", "work"), "hours": e.get("hours", 0), "tasks": e.get("tasks", ""), "from_leave": False}
-    return {"date": ds, "day": DAY_NAMES[i], "type": "work", "hours": 0, "tasks": "", "from_leave": False}
+        return {
+            "date": ds, "day": DAY_NAMES[i], "type": e.get("type", "work"), "hours": e.get("hours", 0),
+            "tasks": e.get("tasks", ""), "allocations": e.get("allocations", []), "from_leave": False,
+        }
+    return {"date": ds, "day": DAY_NAMES[i], "type": "work", "hours": 0, "tasks": "", "allocations": [], "from_leave": False}
 
 
 async def _check_lock_for_current_week(employee_id: str, ws: date) -> None:
@@ -399,12 +572,23 @@ async def save_day(payload: SaveDayRequest, user: dict = Depends(get_current_use
     if payload.entry.date in leave_dates and payload.entry.type != "leave":
         raise HTTPException(status_code=400, detail="This day is an approved leave; cannot mark as work")
 
+    allocations = []
+    hours = float(payload.entry.hours)
+    if payload.entry.type == "work" and payload.entry.allocations:
+        allocations = await _resolve_allocations(payload.entry.allocations)
+        hours = round(sum(a["hours"] for a in allocations), 2)
+        if hours > 24:
+            raise HTTPException(status_code=400, detail="Allocated hours exceed 24 for the day")
+    elif payload.entry.type != "work":
+        hours = 0.0
+
     new_entries = [e for e in ts.get("daily_entries", []) if e["date"] != payload.entry.date]
     new_entries.append({
         "date": payload.entry.date,
         "type": payload.entry.type,
-        "hours": float(payload.entry.hours),
+        "hours": hours,
         "tasks": (payload.entry.tasks or "").strip(),
+        "allocations": allocations,
     })
     new_entries.sort(key=lambda x: x["date"])
     total = _recalc_total(new_entries)
@@ -425,7 +609,7 @@ def _merge_leaves_into_entries(entries: dict, leave_map: dict) -> dict:
     """Overwrite entries on dates that have approved leaves."""
     merged = dict(entries)
     for ds, lv in leave_map.items():
-        merged[ds] = {"date": ds, "type": "leave", "hours": 0, "tasks": f"{lv['leave_type'].title()} leave: {lv['reason']}"}
+        merged[ds] = {"date": ds, "type": "leave", "hours": 0, "tasks": f"{lv['leave_type'].title()} leave: {lv['reason']}", "allocations": []}
     return merged
 
 
@@ -546,13 +730,21 @@ def _build_timesheet_query(status_filter: Optional[str], employee_id: Optional[s
 
 CSV_HEADERS = [
     "Employee ID", "Name", "Week Start", "Date", "Day", "Type",
-    "Hours", "Tasks", "Week Status", "Submitted At", "Review Note",
+    "Project", "Phase", "Activity", "Hours", "Tasks", "Week Status", "Submitted At", "Review Note",
 ]
+PHASE_LABELS = {p["key"]: p["label"] for p in PHASES}
 
 
-def _csv_row(timesheet: dict, entry: dict) -> list:
+def _csv_row(timesheet: dict, entry: dict, alloc: Optional[dict] = None) -> list:
     weekday = datetime.strptime(entry["date"], "%Y-%m-%d").date().weekday()
     day_name = DAY_NAMES[weekday] if weekday < 5 else "-"
+    if alloc:
+        project, phase = alloc.get("project_code", ""), PHASE_LABELS.get(alloc.get("phase"), "")
+        activity = ACTIVITY_MAP.get(alloc.get("activity"), {}).get("label", alloc.get("activity", ""))
+        hours, tasks = alloc.get("hours", 0), alloc.get("note") or entry.get("tasks", "")
+    else:
+        project, phase, activity = "", "", ""
+        hours, tasks = entry.get("hours", 0), entry.get("tasks", "")
     return [
         timesheet.get("employee_id", ""),
         timesheet.get("employee_name", ""),
@@ -560,8 +752,9 @@ def _csv_row(timesheet: dict, entry: dict) -> list:
         entry.get("date", ""),
         day_name,
         entry.get("type", ""),
-        entry.get("hours", 0),
-        (entry.get("tasks", "") or "").replace("\n", " | "),
+        project, phase, activity,
+        hours,
+        (tasks or "").replace("\n", " | "),
         timesheet.get("status", ""),
         timesheet.get("submitted_at", "") or "",
         (timesheet.get("review_note", "") or "").replace("\n", " | "),
@@ -574,8 +767,102 @@ def _generate_csv(docs: list) -> str:
     writer.writerow(CSV_HEADERS)
     for ts in docs:
         for entry in ts.get("daily_entries", []):
-            writer.writerow(_csv_row(ts, entry))
+            allocations = entry.get("allocations") or []
+            if allocations:
+                for alloc in allocations:
+                    writer.writerow(_csv_row(ts, entry, alloc))
+            else:
+                writer.writerow(_csv_row(ts, entry))
     return buf.getvalue()
+
+
+def _compute_analytics(docs: list, weeks: List[str]) -> dict:
+    """Aggregate logged work hours by phase, activity, project, week and engineer."""
+    by_phase = {p["key"]: 0.0 for p in PHASES}
+    by_phase["unallocated"] = 0.0
+    by_activity: dict = {}
+    by_project: dict = {}
+    by_employee: dict = {}
+    trend = {w: {"week_start": w, "pre": 0.0, "post": 0.0, "general": 0.0, "unallocated": 0.0} for w in weeks}
+    total = 0.0
+    for ts in docs:
+        week = trend.get(ts["week_start"])
+        emp = by_employee.setdefault(ts["employee_id"], {
+            "employee_id": ts["employee_id"], "name": ts.get("employee_name", ""), "pre": 0.0, "post": 0.0,
+            "general": 0.0, "unallocated": 0.0, "total": 0.0,
+        })
+        for entry in ts.get("daily_entries", []):
+            if entry.get("type") != "work":
+                continue
+            entry_hours = float(entry.get("hours", 0))
+            allocations = entry.get("allocations") or []
+            slices = [(a.get("phase", "general"), a.get("activity"), a.get("project_code") or "", float(a.get("hours", 0)))
+                      for a in allocations]
+            allocated = sum(s[3] for s in slices)
+            if entry_hours - allocated > 0.001:
+                slices.append(("unallocated", None, "", entry_hours - allocated))
+            for phase, activity, project_code, hours in slices:
+                total += hours
+                by_phase[phase] = by_phase.get(phase, 0.0) + hours
+                emp[phase] = emp.get(phase, 0.0) + hours
+                emp["total"] += hours
+                if week:
+                    week[phase] = week.get(phase, 0.0) + hours
+                if activity:
+                    by_activity[activity] = by_activity.get(activity, 0.0) + hours
+                if project_code:
+                    proj = by_project.setdefault(project_code, {"code": project_code, "pre": 0.0, "post": 0.0, "general": 0.0, "total": 0.0})
+                    proj[phase] = proj.get(phase, 0.0) + hours
+                    proj["total"] += hours
+
+    def r(v):
+        return round(v, 2)
+
+    activities = [
+        {"key": k, "label": ACTIVITY_MAP[k]["label"], "phase": ACTIVITY_MAP[k]["phase"], "hours": r(v)}
+        for k, v in by_activity.items() if k in ACTIVITY_MAP
+    ]
+    return {
+        "total_hours": r(total),
+        "by_phase": {k: r(v) for k, v in by_phase.items()},
+        "by_activity": sorted(activities, key=lambda a: -a["hours"]),
+        "by_project": sorted(({k: (r(v) if isinstance(v, float) else v) for k, v in p.items()} for p in by_project.values()),
+                             key=lambda p: -p["total"]),
+        "by_employee": sorted(({k: (r(v) if isinstance(v, float) else v) for k, v in e.items()} for e in by_employee.values()),
+                              key=lambda e: -e["total"]),
+        "trend": [{k: (r(v) if isinstance(v, float) else v) for k, v in t.items()} for t in trend.values()],
+        "weeks": weeks,
+    }
+
+
+def _recent_weeks(count: int) -> List[str]:
+    current = get_week_start()
+    return [(current - timedelta(days=7 * i)).isoformat() for i in range(count - 1, -1, -1)]
+
+
+@api_router.get("/admin/analytics")
+async def admin_analytics(weeks: int = 8, project_id: Optional[str] = None, _: dict = Depends(require_admin)):
+    week_list = _recent_weeks(max(1, min(weeks, 52)))
+    docs = await db.timesheets.find({"week_start": {"$in": week_list}}, {"_id": 0}).to_list(5000)
+    if project_id:
+        for ts in docs:
+            ts["daily_entries"] = [
+                {**e, "hours": sum(float(a.get("hours", 0)) for a in e.get("allocations") or [] if a.get("project_id") == project_id),
+                 "allocations": [a for a in e.get("allocations") or [] if a.get("project_id") == project_id]}
+                for e in ts.get("daily_entries", [])
+            ]
+    result = _compute_analytics(docs, week_list)
+    result["active_projects"] = await db.projects.count_documents({"active": True})
+    return result
+
+
+@api_router.get("/timesheets/analytics/me")
+async def my_analytics(weeks: int = 8, user: dict = Depends(get_current_user)):
+    if user.get("role") != "employee":
+        raise HTTPException(status_code=403, detail="Employee only")
+    week_list = _recent_weeks(max(1, min(weeks, 52)))
+    docs = await db.timesheets.find({"employee_id": user["employee_id"], "week_start": {"$in": week_list}}, {"_id": 0}).to_list(100)
+    return _compute_analytics(docs, week_list)
 
 
 @api_router.get("/admin/reports/csv")
@@ -802,6 +1089,7 @@ async def on_startup():
     await db.users.create_index("employee_id", unique=True, sparse=True)
     await db.timesheets.create_index([("employee_id", 1), ("week_start", 1)])
     await db.leaves.create_index([("employee_id", 1), ("start_date", 1)])
+    await db.projects.create_index("code", unique=True)
     await seed_admin()
     # Daily reminder Mon-Fri at 18:00 UTC
     scheduler.add_job(send_daily_reminders, CronTrigger(day_of_week="mon-fri", hour=18, minute=0))
@@ -819,7 +1107,7 @@ async def on_shutdown():
 
 @api_router.get("/")
 async def root():
-    return {"message": "Timesheet API", "version": "2.0"}
+    return {"message": "Timesheet API", "version": "3.0"}
 
 
 # ---- Mount ----

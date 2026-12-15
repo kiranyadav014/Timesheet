@@ -4,8 +4,15 @@ import { useAuth } from "../contexts/AuthContext";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import { ArrowRight, LockKey, Clock } from "@phosphor-icons/react";
+import { ArrowRight, LockKey, Cpu, Waveform, TestTube } from "@phosphor-icons/react";
 import { toast } from "sonner";
+import { ChipLogo, WaferArt } from "../components/layout/ChipLogo";
+
+const HIGHLIGHTS = [
+  { icon: Cpu, title: "Pre-Silicon", text: "RTL, verification, DFT, PD and signoff hours by chip." },
+  { icon: TestTube, title: "Post-Silicon", text: "Bring-up, validation, characterization and ATE effort." },
+  { icon: Waveform, title: "Live analytics", text: "Phase split, project burn and weekly trends." },
+];
 
 export default function Login() {
   const { user, login } = useAuth();
@@ -32,84 +39,64 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-canvas">
-      {/* Form side */}
-      <div className="flex flex-col p-8 lg:p-16">
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] circuit-bg">
+      <div className="flex flex-col p-8 lg:p-14">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 bg-ink text-white grid place-items-center">
-            <Clock size={20} weight="bold" />
+          <ChipLogo size={38} />
+          <div>
+            <div className="font-heading font-bold text-lg tracking-tight leading-none">SiliconTime</div>
+            <div className="overline mt-1" style={{ fontSize: 9 }}>Engineering effort tracker</div>
           </div>
-          <div className="font-heading font-black text-xl tracking-tight">TIMESHEET<span className="text-brand">.</span></div>
         </div>
 
         <div className="flex-1 flex flex-col justify-center max-w-md w-full mx-auto lg:mx-0">
-          <div className="overline mb-3" data-testid="login-overline">Secure Sign In</div>
-          <h1 className="font-heading font-black text-4xl sm:text-5xl tracking-tighter text-ink leading-[0.95]">
-            Log your<br/>weekly hours.
+          <div className="overline mb-3 text-brand" data-testid="login-overline">Secure sign in</div>
+          <h1 className="font-heading font-bold text-4xl sm:text-5xl tracking-tight text-ink leading-[1.02]">
+            From spec to<br />
+            <span className="bg-gradient-to-r from-brand to-cyan-500 bg-clip-text text-transparent">first silicon.</span>
           </h1>
-          <p className="text-sm text-ink2 mt-4 mb-10 max-w-sm">
-            Submit weekly timesheets every Friday. Admins approve and report.
+          <p className="text-sm text-ink2 mt-4 mb-8 max-w-sm">
+            Log engineering hours by chip, phase and activity. Submit weekly; leads review and track effort across the silicon lifecycle.
           </p>
 
-          <form onSubmit={onSubmit} className="space-y-5" data-testid="login-form">
+          <form onSubmit={onSubmit} className="surface p-6 space-y-5" data-testid="login-form">
             <div>
               <Label className="overline" htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
-                required
-                className="mt-2 rounded-sm h-11 border-line2 bg-white"
-                data-testid="login-email-input"
-              />
+              <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@company.com" required className="mt-2 h-11 rounded-lg bg-white" data-testid="login-email-input" />
             </div>
             <div>
               <Label className="overline" htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                required
-                className="mt-2 rounded-sm h-11 border-line2 bg-white"
-                data-testid="login-password-input"
-              />
+              <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••" required className="mt-2 h-11 rounded-lg bg-white" data-testid="login-password-input" />
             </div>
-            <Button
-              type="submit"
-              disabled={submitting}
-              className="w-full h-11 rounded-sm btn-primary text-white font-medium"
-              data-testid="login-submit-button"
-            >
+            <Button type="submit" disabled={submitting} className="w-full h-11 rounded-lg btn-primary font-medium" data-testid="login-submit-button">
               {submitting ? "Signing in…" : "Sign in"}
               <ArrowRight size={18} weight="bold" className="ml-2" />
             </Button>
           </form>
 
-          <div className="mt-10 pt-6 border-t border-line text-xs text-ink2 flex items-center gap-2">
-            <LockKey size={14} /> Admin uses default seed creds. Employees are created by admin.
+          <div className="mt-6 text-xs text-ink2 flex items-center gap-2">
+            <LockKey size={14} /> Accounts are created by your engineering admin.
           </div>
         </div>
 
-        <div className="text-xs text-ink2 mt-8">© {new Date().getFullYear()} Timesheet System</div>
+        <div className="text-xs text-ink2 mt-8 font-mono">© {new Date().getFullYear()} SiliconTime</div>
       </div>
 
-      {/* Image side */}
-      <div className="hidden lg:block relative overflow-hidden bg-ink">
-        <img
-          src="https://images.unsplash.com/photo-1774229011996-c25c41fc0493?crop=entropy&cs=srgb&fm=jpg&q=85&w=1600"
-          alt=""
-          className="absolute inset-0 w-full h-full object-cover opacity-90"
-        />
-        <div className="absolute inset-0 bg-gradient-to-tr from-black/60 via-black/10 to-transparent" />
-        <div className="relative z-10 h-full flex flex-col justify-end p-12 text-white">
-          <div className="overline text-white/70 mb-4">Operations · Weekly</div>
-          <div className="font-heading font-black text-3xl tracking-tighter max-w-md leading-tight">
-            One source of truth for every hour worked across your team.
-          </div>
+      <div className="hidden lg:flex relative overflow-hidden border-l border-line bg-gradient-to-br from-white via-sky-50 to-indigo-50 flex-col justify-center p-14">
+        <div className="absolute -right-24 -top-24 w-[520px] h-[520px] opacity-90"><WaferArt /></div>
+        <div className="relative mt-auto space-y-3 max-w-md">
+          <div className="overline">Silicon lifecycle coverage</div>
+          {HIGHLIGHTS.map(({ icon: Icon, title, text }) => (
+            <div key={title} className="surface-glass p-4 flex gap-4 items-start">
+              <div className="w-10 h-10 rounded-lg bg-brand-soft text-brand grid place-items-center shrink-0"><Icon size={20} weight="duotone" /></div>
+              <div>
+                <div className="font-heading font-semibold">{title}</div>
+                <div className="text-sm text-ink2">{text}</div>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
     </div>

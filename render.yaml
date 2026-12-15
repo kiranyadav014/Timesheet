@@ -1,0 +1,31 @@
+# Render blueprint for the FastAPI backend.
+# In Render: New + -> Blueprint -> pick this repo. You will be asked for the
+# values marked `sync: false` (MongoDB Atlas URL, admin login, site URL).
+services:
+  - type: web
+    name: silicontime-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.deploy.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: MONGO_URL
+        sync: false # MongoDB Atlas connection string
+      - key: DB_NAME
+        value: silicontime
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false # pick a strong password; the default is not safe to share
+      - key: FRONTEND_URL
+        sync: false # the Vercel site address, used in reminder email links
+      - key: RESEND_API_KEY
+        sync: false # optional: leave blank to skip reminder emails
+      - key: SENDER_EMAIL
+        sync: false # optional

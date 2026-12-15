@@ -1,0 +1,16 @@
+# Runtime dependencies for hosting server.py (e.g. on Render).
+# requirements.txt is the full Emergent dev environment and includes packages
+# that are not on PyPI; this file lists only what server.py imports.
+fastapi==0.110.1
+starlette==0.37.2
+uvicorn==0.25.0
+motor==3.3.1
+pymongo==4.5.0
+pydantic==2.12.5
+email-validator==2.3.0
+python-dotenv==1.2.2
+bcrypt==4.1.3
+PyJWT==2.12.1
+resend==2.29.0
+APScheduler==3.11.2
+dnspython==2.8.0
