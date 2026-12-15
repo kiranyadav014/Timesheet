@@ -1,6 +1,8 @@
 import axios from "axios";
 
-export const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+// Without REACT_APP_BACKEND_URL the app calls its own origin (/api), which the
+// Vercel deployment proxies to the hosted backend (see vercel.json).
+export const API = `${process.env.REACT_APP_BACKEND_URL || ""}/api`;
 
 // Cookie-based auth: backend sets httpOnly access_token cookie; we use credentials.
 export const api = axios.create({

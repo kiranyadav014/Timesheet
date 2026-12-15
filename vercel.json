@@ -5,6 +5,7 @@
   "buildCommand": "cd frontend && npm run build",
   "outputDirectory": "frontend/build",
   "rewrites": [
+    { "source": "/api/:path*", "destination": "https://silicontime-api.onrender.com/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

@@ -31,11 +31,12 @@ db = client[os.environ['DB_NAME']]
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
 JWT_ALGORITHM = "HS256"
-ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@timesheet.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
-RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
-SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
-FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+# `or` so that variables set but left blank on the host fall back to defaults.
+ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL") or "admin@timesheet.com").lower().strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or "admin123"
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY") or ""
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL") or "onboarding@resend.dev"
+FRONTEND_URL = (os.environ.get("FRONTEND_URL") or "http://localhost:3000").rstrip("/")
 
 resend.api_key = RESEND_API_KEY
 
