@@ -270,6 +270,99 @@ def test_reject_and_resave():
     assert wk.json()["status"] == "draft"
 
 
+# ---- Semiconductor projects & activity allocations ----
+PROJ_CODE = f"CHIP{uuid.uuid4().hex[:4].upper()}"
+
+
+def test_catalog_lists_pre_and_post_silicon():
+    r = requests.get(f"{API}/catalog", headers=_hdr(state["emp_token"]))
+    assert r.status_code == 200
+    phases = {a["phase"] for a in r.json()["activities"]}
+    assert {"pre", "post", "general"} <= phases
+
+
+def test_create_project_admin_only():
+    body = {"code": PROJ_CODE, "name": "Test SoC", "process_node": "3nm", "stage": "verification"}
+    r = requests.post(f"{API}/projects", headers=_hdr(state["emp_token"]), json=body)
+    assert r.status_code == 403
+    r = requests.post(f"{API}/projects", headers=_hdr(state["admin_token"]), json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["phase"] == "pre"
+    state["project_id"] = r.json()["id"]
+    dup = requests.post(f"{API}/projects", headers=_hdr(state["admin_token"]), json=body)
+    assert dup.status_code == 400
+
+
+def test_update_project_stage_moves_phase():
+    r = requests.patch(f"{API}/projects/{state['project_id']}",
+                       headers=_hdr(state["admin_token"]), json={"stage": "bringup"})
+    assert r.status_code == 200
+    assert r.json()["phase"] == "post"
+
+
+def test_save_day_with_allocations_sums_hours():
+    cw = state["current_week"]
+    entry = {"date": cw, "type": "work", "allocations": [
+        {"project_id": state["project_id"], "activity": "dv", "hours": 5, "note": "UVM regressions"},
+        {"project_id": state["project_id"], "activity": "bringup", "hours": 2},
+        {"activity": "meetings", "hours": 1},
+    ]}
+    r = requests.post(f"{API}/timesheets/save-day", headers=_hdr(state["emp_token"]),
+                      json={"week_start": cw, "entry": entry})
+    assert r.status_code == 200, r.text
+    wk = requests.get(f"{API}/timesheets/week", params={"week_start": cw},
+                      headers=_hdr(state["emp_token"])).json()
+    mon = wk["days"][0]
+    assert mon["hours"] == 8
+    assert [a["phase"] for a in mon["allocations"]] == ["pre", "post", "general"]
+    assert mon["allocations"][0]["project_code"] == PROJ_CODE
+
+
+def test_save_day_rejects_bad_allocations():
+    cw = state["current_week"]
+    bad = [
+        [{"activity": "nonsense", "hours": 1}],
+        [{"activity": "rtl", "hours": 2}],  # design work needs a project
+        [{"project_id": "missing", "activity": "rtl", "hours": 2}],
+        [{"activity": "meetings", "hours": 13}, {"activity": "training", "hours": 12}],
+    ]
+    for allocations in bad:
+        r = requests.post(f"{API}/timesheets/save-day", headers=_hdr(state["emp_token"]),
+                          json={"week_start": cw, "entry": {"date": cw, "type": "work", "allocations": allocations}})
+        assert r.status_code == 400, (allocations, r.text)
+
+
+def test_analytics_split_by_phase():
+    r = requests.get(f"{API}/admin/analytics", headers=_hdr(state["admin_token"]), params={"weeks": 2})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["by_phase"]["pre"] >= 5 and d["by_phase"]["post"] >= 2
+    assert any(p["code"] == PROJ_CODE for p in d["by_project"])
+    assert len(d["trend"]) == 2
+    me = requests.get(f"{API}/timesheets/analytics/me", headers=_hdr(state["emp_token"]))
+    assert me.status_code == 200
+    assert me.json()["by_phase"]["general"] >= 1
+
+
+def test_csv_includes_allocation_columns():
+    r = requests.get(f"{API}/admin/reports/csv", headers=_hdr(state["admin_token"]),
+                     params={"employee_id": EMP_ID})
+    assert "Project" in r.text.splitlines()[0] and "Phase" in r.text.splitlines()[0]
+    assert PROJ_CODE in r.text and "Post-Silicon" in r.text
+
+
+def test_archive_project_blocks_new_hours():
+    r = requests.delete(f"{API}/projects/{state['project_id']}", headers=_hdr(state["admin_token"]))
+    assert r.status_code == 200
+    listed = requests.get(f"{API}/projects", headers=_hdr(state["emp_token"])).json()
+    assert all(p["id"] != state["project_id"] for p in listed)
+    cw = state["current_week"]
+    r = requests.post(f"{API}/timesheets/save-day", headers=_hdr(state["emp_token"]),
+                      json={"week_start": cw, "entry": {"date": cw, "type": "work", "allocations": [
+                          {"project_id": state["project_id"], "activity": "debug", "hours": 3}]}})
+    assert r.status_code == 400
+
+
 # ---- Leaves ----
 def test_create_leave():
     # leave covers Tue-Wed of last week (already approved week but leave endpoint doesn't care)

@@ -4,25 +4,43 @@ import { useAuth } from "../contexts/AuthContext";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/tabs";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { toast } from "sonner";
-import { Clock, SignOut, Download, EnvelopeSimple, UsersThree, FileText, ChartBar, Calendar } from "@phosphor-icons/react";
+import {
+  Download, EnvelopeSimple, UsersThree, FileText, ChartBar, Calendar, SquaresFour, Cpu, TestTube,
+  HourglassMedium, Warning, Stack, Timer, ArrowsClockwise,
+} from "@phosphor-icons/react";
 
+import AppShell from "../components/layout/AppShell";
 import TimesheetTable from "../components/admin/TimesheetTable";
 import LeavesTable from "../components/admin/LeavesTable";
 import EmployeesPanel from "../components/admin/EmployeesPanel";
+import ProjectsPanel from "../components/admin/ProjectsPanel";
+import { StatCard, Panel, tableHead } from "../components/common/Kit";
+import { PhaseDonut, TrendChart, ActivityBars } from "../components/common/Charts";
+import { PhaseBar, useCatalog } from "../lib/domain";
+
+const TITLES = {
+  overview: ["Control room", "Engineering overview"],
+  timesheets: ["Review queue", "Timesheets"],
+  projects: ["Silicon portfolio", "Projects & chips"],
+  employees: ["Roster", "Engineers"],
+  leaves: ["Time off", "Leave requests"],
+  reports: ["Exports", "Reports & reminders"],
+};
 
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
-  const [tab, setTab] = useState("timesheets");
+  const [tab, setTab] = useState("overview");
   const [summary, setSummary] = useState(null);
+  const [analytics, setAnalytics] = useState(null);
+  const [weeks, setWeeks] = useState(8);
   const [employees, setEmployees] = useState([]);
   const [timesheets, setTimesheets] = useState([]);
   const [leaves, setLeaves] = useState([]);
   const [filterStatus, setFilterStatus] = useState("pending");
   const [filterEmp, setFilterEmp] = useState("");
   const [leaveStatus, setLeaveStatus] = useState("pending");
+  const { activityMap, projects, reloadProjects } = useCatalog({ includeInactive: true });
 
   const loadSummary = useCallback(async () => {
     try {
@@ -32,6 +50,15 @@ export default function AdminDashboard() {
       // non-fatal: leave summary as-is
     }
   }, []);
+
+  const loadAnalytics = useCallback(async () => {
+    try {
+      const { data } = await api.get("/admin/analytics", { params: { weeks } });
+      setAnalytics(data);
+    } catch {
+      // non-fatal
+    }
+  }, [weeks]);
 
   const loadEmployees = useCallback(async () => {
     try {
@@ -66,6 +93,7 @@ export default function AdminDashboard() {
   }, [leaveStatus]);
 
   useEffect(() => { loadSummary(); loadEmployees(); }, [loadSummary, loadEmployees]);
+  useEffect(() => { loadAnalytics(); }, [loadAnalytics]);
   useEffect(() => { loadTimesheets(); }, [loadTimesheets]);
   useEffect(() => { loadLeaves(); }, [loadLeaves]);
 
@@ -80,7 +108,7 @@ export default function AdminDashboard() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `timesheets_${Date.now()}.csv`;
+      a.download = `silicon_timesheets_${Date.now()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       toast.success("CSV downloaded");
@@ -89,169 +117,213 @@ export default function AdminDashboard() {
     }
   };
 
-  const sendDaily = async () => {
+  const sendReminder = async (kind) => {
     try {
-      const { data } = await api.post("/admin/send-daily-reminders");
-      toast.success(`Daily reminders: targeted=${data.missing_employees ?? 0}, sent=${data.sent ?? 0}`);
+      const { data } = await api.post(`/admin/send-${kind}-reminders`);
+      toast.success(`${kind === "daily" ? "Daily" : "Friday"} reminders: targeted=${data.missing_employees ?? 0}, sent=${data.sent ?? 0}`);
     } catch (err) {
       toast.error(formatApiErrorDetail(err.response?.data?.detail));
     }
   };
 
-  const sendFriday = async () => {
-    try {
-      const { data } = await api.post("/admin/send-friday-reminders");
-      toast.success(`Friday reminders: targeted=${data.missing_employees ?? 0}, sent=${data.sent ?? 0}`);
-    } catch (err) {
-      toast.error(formatApiErrorDetail(err.response?.data?.detail));
-    }
-  };
-
-  const refreshTs = () => { loadTimesheets(); loadSummary(); };
+  const refreshTs = () => { loadTimesheets(); loadSummary(); loadAnalytics(); };
   const refreshLeaves = () => { loadLeaves(); loadSummary(); };
   const refreshEmployees = () => { loadEmployees(); loadSummary(); };
+  const refreshProjects = () => { reloadProjects(); loadAnalytics(); };
+
+  const nav = [
+    { key: "overview", label: "Overview", icon: SquaresFour },
+    { key: "timesheets", label: "Timesheets", icon: FileText, badge: summary?.pending || 0 },
+    { key: "projects", label: "Projects", icon: Cpu },
+    { key: "employees", label: "Engineers", icon: UsersThree },
+    { key: "leaves", label: "Leaves", icon: Calendar, badge: summary?.pending_leaves || 0 },
+    { key: "reports", label: "Reports", icon: ChartBar },
+  ];
+  const [subtitle, title] = TITLES[tab];
 
   return (
-    <div className="min-h-screen bg-canvas">
-      <header className="sticky top-0 z-50 backdrop-blur-xl bg-white/80 border-b border-line2">
-        <div className="max-w-[1400px] mx-auto px-6 lg:px-12 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-ink text-white grid place-items-center"><Clock size={18} weight="bold" /></div>
-            <div className="font-heading font-black tracking-tight">TIMESHEET<span className="text-brand">.</span></div>
-            <span className="ml-3 tag" data-testid="admin-tag">Admin</span>
-          </div>
-          <div className="flex items-center gap-4">
-            <div className="text-xs text-ink2 hidden sm:block" data-testid="admin-email">{user.email}</div>
-            <Button variant="ghost" onClick={logout} className="rounded-sm" data-testid="logout-button">
-              <SignOut size={16} className="mr-2" /> Logout
+    <AppShell nav={nav} active={tab} onNavigate={setTab} user={user} onLogout={logout} roleLabel="Admin · Engineering lead"
+      title={title} subtitle={subtitle}
+      actions={<span className="tag chip-pre" data-testid="admin-tag">Admin</span>}>
+      {tab === "overview" && (
+        <OverviewSection summary={summary} analytics={analytics} weeks={weeks} setWeeks={setWeeks}
+          onRefresh={() => { loadSummary(); loadAnalytics(); }} goTo={setTab} />
+      )}
+
+      {tab === "timesheets" && (
+        <div className="space-y-4">
+          <div className="surface p-4 flex flex-wrap items-end gap-4" data-testid="filters-row">
+            <div className="min-w-[180px]">
+              <Label className="overline">Status</Label>
+              <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="field mt-2" data-testid="filter-status">
+                {["all", "pending", "approved", "rejected", "draft"].map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+              </select>
+            </div>
+            <div className="min-w-[180px]">
+              <Label className="overline">Employee ID</Label>
+              <Input value={filterEmp} onChange={(e) => setFilterEmp(e.target.value.toUpperCase())} placeholder="EMP001" className="mt-2 rounded-lg h-9 font-mono" data-testid="filter-employee" />
+            </div>
+            <div className="flex-1" />
+            <Button onClick={downloadCsv} variant="outline" className="rounded-lg h-9" data-testid="export-csv-button">
+              <Download size={16} className="mr-2" /> Export CSV
             </Button>
           </div>
+          <TimesheetTable items={timesheets} onChanged={refreshTs} activityMap={activityMap} />
         </div>
-      </header>
+      )}
 
-      <main className="max-w-[1400px] mx-auto px-6 lg:px-12 py-10">
-        <div className="overline mb-2">Control room</div>
-        <h1 className="font-heading font-black text-4xl sm:text-5xl tracking-tighter">Admin dashboard.</h1>
+      {tab === "projects" && <ProjectsPanel projects={projects} analytics={analytics} onChanged={refreshProjects} />}
 
-        {summary && <SummaryStats summary={summary} />}
+      {tab === "employees" && <EmployeesPanel employees={employees} analytics={analytics} onChanged={refreshEmployees} />}
 
-        <Tabs value={tab} onValueChange={setTab} className="mt-10">
-          <TabsList className="bg-white border border-line2 rounded-sm p-1">
-            <TabsTrigger value="timesheets" className="rounded-sm" data-testid="tab-timesheets"><FileText size={16} className="mr-2" />Timesheets</TabsTrigger>
-            <TabsTrigger value="leaves" className="rounded-sm" data-testid="tab-leaves"><Calendar size={16} className="mr-2" />Leaves</TabsTrigger>
-            <TabsTrigger value="employees" className="rounded-sm" data-testid="tab-employees"><UsersThree size={16} className="mr-2" />Employees</TabsTrigger>
-            <TabsTrigger value="reports" className="rounded-sm" data-testid="tab-reports"><ChartBar size={16} className="mr-2" />Reports</TabsTrigger>
-          </TabsList>
+      {tab === "leaves" && (
+        <div className="space-y-4">
+          <div className="surface p-4" data-testid="leaves-toolbar">
+            <Label className="overline">Status</Label>
+            <select value={leaveStatus} onChange={(e) => setLeaveStatus(e.target.value)} className="field mt-2 !w-[200px]" data-testid="leave-filter">
+              {["all", "pending", "approved", "rejected"].map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+            </select>
+          </div>
+          <LeavesTable items={leaves} onChanged={refreshLeaves} />
+        </div>
+      )}
 
-          <TabsContent value="timesheets" className="mt-6">
-            <TimesheetFilters
-              filterStatus={filterStatus} setFilterStatus={setFilterStatus}
-              filterEmp={filterEmp} setFilterEmp={setFilterEmp}
-              downloadCsv={downloadCsv} sendDaily={sendDaily} sendFriday={sendFriday}
-            />
-            <TimesheetTable items={timesheets} onChanged={refreshTs} />
-          </TabsContent>
+      {tab === "reports" && <ReportsSection downloadCsv={downloadCsv} sendReminder={sendReminder} />}
+    </AppShell>
+  );
+}
 
-          <TabsContent value="leaves" className="mt-6">
-            <div className="surface p-4" data-testid="leaves-toolbar">
-              <Label className="overline">Status</Label>
-              <Select value={leaveStatus} onValueChange={setLeaveStatus}>
-                <SelectTrigger className="mt-2 rounded-sm bg-white border-line2 h-10 w-[200px]" data-testid="leave-filter"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="pending">Pending</SelectItem>
-                  <SelectItem value="approved">Approved</SelectItem>
-                  <SelectItem value="rejected">Rejected</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <LeavesTable items={leaves} onChanged={refreshLeaves} />
-          </TabsContent>
+function OverviewSection({ summary, analytics, weeks, setWeeks, onRefresh, goTo }) {
+  return (
+    <div className="space-y-6">
+      {summary && (
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4" data-testid="summary-stats">
+          <StatCard label="Engineers" value={summary.total_employees} icon={UsersThree} testid="stat-employees" />
+          <StatCard label="Active chips" value={analytics?.active_projects ?? "—"} icon={Stack} tone="gen" testid="stat-projects" />
+          <StatCard label="Pending review" value={summary.pending} icon={HourglassMedium} tone="pre" testid="stat-pending" />
+          <StatCard label="Submitted wk" value={summary.submitted_this_week} icon={FileText} tone="ok" testid="stat-submitted" />
+          <StatCard label="Missing wk" value={summary.missing_this_week} icon={Warning} tone={summary.missing_this_week ? "warn" : "ok"} testid="stat-missing" />
+          <StatCard label="Pending leaves" value={summary.pending_leaves} icon={Calendar} tone="post" testid="stat-pending-leaves" />
+        </div>
+      )}
 
-          <TabsContent value="employees" className="mt-6">
-            <EmployeesPanel employees={employees} onChanged={refreshEmployees} />
-          </TabsContent>
+      <div className="surface p-4 flex flex-wrap items-center gap-4">
+        <div className="overline">Analytics window</div>
+        <div className="flex gap-1 bg-slate-100 rounded-lg p-1">
+          {[4, 8, 12, 26].map((w) => (
+            <button key={w} onClick={() => setWeeks(w)}
+              className={`px-3 py-1 rounded-md text-xs font-mono ${weeks === w ? "bg-white shadow-sm text-brand font-semibold" : "text-ink2"}`}
+              data-testid={`weeks-${w}`}>{w}W</button>
+          ))}
+        </div>
+        <div className="flex-1" />
+        <Button variant="ghost" size="sm" onClick={onRefresh} className="rounded-lg text-ink2"><ArrowsClockwise size={14} className="mr-1" /> Refresh</Button>
+      </div>
 
-          <TabsContent value="reports" className="mt-6">
-            <ReportsPanel downloadCsv={downloadCsv} sendDaily={sendDaily} sendFriday={sendFriday} />
-          </TabsContent>
-        </Tabs>
-      </main>
+      {analytics && (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <StatCard label={`Logged (${weeks}W)`} value={analytics.total_hours} unit="h" icon={Timer} />
+            <StatCard label="Pre-silicon effort" value={analytics.by_phase.pre} unit="h" icon={Cpu} tone="pre"
+              hint={pct(analytics.by_phase.pre, analytics.total_hours)} />
+            <StatCard label="Post-silicon effort" value={analytics.by_phase.post} unit="h" icon={TestTube} tone="post"
+              hint={pct(analytics.by_phase.post, analytics.total_hours)} />
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-6">
+            <Panel overline="Weekly trend" title="Effort by silicon phase"><TrendChart trend={analytics.trend} height={280} /></Panel>
+            <Panel overline="Distribution" title="Phase split"><PhaseDonut byPhase={analytics.by_phase} total={analytics.total_hours} /></Panel>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+            <Panel overline="Burn by chip" title="Project effort" actions={<Button size="sm" variant="ghost" className="rounded-lg text-brand" onClick={() => goTo("projects")}>Manage →</Button>}>
+              <ProjectBurn projects={analytics.by_project} />
+            </Panel>
+            <Panel overline="Where time goes" title="Top activities"><ActivityBars activities={analytics.by_activity} /></Panel>
+          </div>
+
+          <Panel overline="Team" title="Engineer load" bodyClassName="overflow-x-auto">
+            <EngineerLoad rows={analytics.by_employee} weeks={weeks} />
+          </Panel>
+        </>
+      )}
     </div>
   );
 }
 
-function SummaryStats({ summary }) {
-  const cards = [
-    { key: "employees", label: "Employees", value: summary.total_employees },
-    { key: "pending", label: "Pending TS", value: summary.pending },
-    { key: "approved", label: "Approved", value: summary.approved },
-    { key: "submitted", label: "Submitted wk", value: summary.submitted_this_week },
-    { key: "missing", label: "Missing wk", value: summary.missing_this_week, warn: summary.missing_this_week > 0 },
-    { key: "pending-leaves", label: "Pending leaves", value: summary.pending_leaves },
-  ];
+const pct = (v, total) => (total ? `${Math.round((v / total) * 100)}% of logged hours` : "No hours yet");
+
+function ProjectBurn({ projects }) {
+  if (!projects.length) return <div className="text-sm text-ink2">No hours booked against chips yet. Create projects and ask engineers to split their hours.</div>;
+  const max = Math.max(...projects.map((p) => p.total), 1);
   return (
-    <div className="mt-8 grid grid-cols-2 md:grid-cols-6 gap-4" data-testid="summary-stats">
-      {cards.map((s) => (
-        <div key={s.key} className={`surface p-5 ${s.warn ? "border-warn" : ""}`} data-testid={`stat-${s.key}`}>
-          <div className="overline">{s.label}</div>
-          <div className={`mt-2 font-heading font-black text-3xl tracking-tight ${s.warn ? "text-warn" : "text-ink"}`}>{s.value}</div>
+    <div className="space-y-4" data-testid="project-burn">
+      {projects.slice(0, 8).map((p) => (
+        <div key={p.code}>
+          <div className="flex justify-between text-sm">
+            <span className="font-mono font-semibold">{p.code}</span>
+            <span className="font-mono">{p.total}h</span>
+          </div>
+          {/* Bar length is relative to the busiest chip; colours show its phase mix. */}
+          <div className="mt-1.5" style={{ width: `${Math.max((p.total / max) * 100, 4)}%` }}><PhaseBar split={p} total={p.total} /></div>
         </div>
       ))}
     </div>
   );
 }
 
-function TimesheetFilters({ filterStatus, setFilterStatus, filterEmp, setFilterEmp, downloadCsv, sendDaily, sendFriday }) {
+function EngineerLoad({ rows, weeks }) {
+  if (!rows.length) return <div className="p-5 text-sm text-ink2">No submissions in this window.</div>;
   return (
-    <div className="surface p-4 flex flex-wrap items-end gap-4" data-testid="filters-row">
-      <div className="flex-1 min-w-[160px]">
-        <Label className="overline">Status</Label>
-        <Select value={filterStatus} onValueChange={setFilterStatus}>
-          <SelectTrigger className="mt-2 rounded-sm bg-white border-line2 h-10" data-testid="filter-status"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
-            <SelectItem value="approved">Approved</SelectItem>
-            <SelectItem value="rejected">Rejected</SelectItem>
-            <SelectItem value="draft">Draft</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="flex-1 min-w-[160px]">
-        <Label className="overline">Employee ID</Label>
-        <Input value={filterEmp} onChange={(e) => setFilterEmp(e.target.value.toUpperCase())} placeholder="EMP001" className="mt-2 rounded-sm h-10 font-mono" data-testid="filter-employee" />
-      </div>
-      <Button onClick={downloadCsv} variant="outline" className="rounded-sm h-10 border-line2" data-testid="export-csv-button">
-        <Download size={16} className="mr-2" /> Export CSV
-      </Button>
-      <Button onClick={sendDaily} variant="outline" className="rounded-sm h-10 border-line2" data-testid="send-daily-button">
-        <EnvelopeSimple size={16} className="mr-2" /> Daily reminders
-      </Button>
-      <Button onClick={sendFriday} variant="outline" className="rounded-sm h-10 border-line2" data-testid="send-friday-button">
-        <EnvelopeSimple size={16} className="mr-2" /> Friday reminders
-      </Button>
-    </div>
+    <table className="w-full text-sm" data-testid="engineer-load">
+      <thead className={tableHead}>
+        <tr>
+          <th className="px-5 py-3">Engineer</th>
+          <th className="px-5 py-3 w-[40%]">Phase mix</th>
+          <th className="px-5 py-3 text-right">Pre</th>
+          <th className="px-5 py-3 text-right">Post</th>
+          <th className="px-5 py-3 text-right">Total</th>
+          <th className="px-5 py-3 text-right">Avg / wk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((e) => (
+          <tr key={e.employee_id} className="border-b border-line row-hover">
+            <td className="px-5 py-3"><div className="font-medium">{e.name}</div><div className="text-xs font-mono text-ink2">{e.employee_id}</div></td>
+            <td className="px-5 py-3"><PhaseBar split={e} total={e.total} /></td>
+            <td className="px-5 py-3 text-right font-mono text-pre">{e.pre}h</td>
+            <td className="px-5 py-3 text-right font-mono text-post">{e.post}h</td>
+            <td className="px-5 py-3 text-right font-mono font-semibold">{e.total}h</td>
+            <td className="px-5 py-3 text-right font-mono text-ink2">{Math.round((e.total / weeks) * 10) / 10}h</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
-function ReportsPanel({ downloadCsv, sendDaily, sendFriday }) {
+function ReportsSection({ downloadCsv, sendReminder }) {
   return (
-    <div className="surface p-8">
-      <div className="overline mb-2">Weekly compliance</div>
-      <h2 className="font-heading font-bold text-2xl tracking-tight">Reports & exports</h2>
-      <p className="text-ink2 text-sm mt-2 max-w-xl">Use Timesheets tab filters to slice data, then click <b>Export CSV</b>. Trigger reminders manually anytime.</p>
-      <div className="mt-6 flex flex-wrap gap-3">
-        <Button onClick={downloadCsv} className="rounded-sm btn-primary text-white h-10" data-testid="reports-export-csv">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <Panel overline="Export" title="Effort report (CSV)" className="accent-top">
+        <p className="text-sm text-ink2">
+          One row per allocation with <b>Project</b>, <b>Phase</b> (Pre / Post-Silicon) and <b>Activity</b> columns. It uses the filters from the Timesheets view.
+        </p>
+        <Button onClick={downloadCsv} className="mt-5 rounded-lg btn-primary" data-testid="reports-export-csv">
           <Download size={16} className="mr-2" /> Export current view
         </Button>
-        <Button onClick={sendDaily} variant="outline" className="rounded-sm h-10 border-line2" data-testid="reports-send-daily">
-          <EnvelopeSimple size={16} className="mr-2" /> Daily reminders
-        </Button>
-        <Button onClick={sendFriday} variant="outline" className="rounded-sm h-10 border-line2" data-testid="reports-send-friday">
-          <EnvelopeSimple size={16} className="mr-2" /> Friday reminders
-        </Button>
-      </div>
+      </Panel>
+      <Panel overline="Compliance" title="Reminders">
+        <p className="text-sm text-ink2">Reminders are sent automatically (Mon–Fri 18:00 UTC and Friday 09:00 UTC). Trigger them manually here.</p>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Button onClick={() => sendReminder("daily")} variant="outline" className="rounded-lg" data-testid="reports-send-daily">
+            <EnvelopeSimple size={16} className="mr-2" /> Daily reminders
+          </Button>
+          <Button onClick={() => sendReminder("friday")} variant="outline" className="rounded-lg" data-testid="reports-send-friday">
+            <EnvelopeSimple size={16} className="mr-2" /> Friday reminders
+          </Button>
+        </div>
+      </Panel>
     </div>
   );
 }

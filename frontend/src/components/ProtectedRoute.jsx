@@ -5,8 +5,8 @@ export default function ProtectedRoute({ role, children }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-ink2 text-sm" data-testid="auth-loading">
-        Loading…
+      <div className="min-h-screen circuit-bg flex items-center justify-center text-ink2 text-sm font-mono" data-testid="auth-loading">
+        Initializing…
       </div>
     );
   }

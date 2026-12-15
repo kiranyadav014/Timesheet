@@ -5,10 +5,22 @@ import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../ui/dialog";
 import { toast } from "sonner";
-import { CheckCircle, XCircle } from "@phosphor-icons/react";
+import { CheckCircle, XCircle, FileText } from "@phosphor-icons/react";
 import { StatusTag } from "../../lib/status";
+import { PhaseBar, PhaseChip, splitAllocations } from "../../lib/domain";
+import { EmptyState, Panel, tableHead } from "../common/Kit";
 
-export default function TimesheetTable({ items, onChanged }) {
+function weekSplit(t) {
+  const split = { pre: 0, post: 0, general: 0, unallocated: 0 };
+  for (const e of t.daily_entries || []) {
+    if (e.type !== "work") continue;
+    const s = splitAllocations(e.allocations || [], e.hours);
+    for (const k of Object.keys(split)) split[k] += s[k] || 0;
+  }
+  return split;
+}
+
+export default function TimesheetTable({ items, onChanged, activityMap = {} }) {
   const [reviewing, setReviewing] = useState(null);
   const [note, setNote] = useState("");
 
@@ -25,69 +37,63 @@ export default function TimesheetTable({ items, onChanged }) {
   };
 
   return (
-    <div className="surface mt-4 overflow-x-auto" data-testid="timesheets-table">
-      <table className="w-full text-sm">
-        <thead className="text-left text-ink2 uppercase tracking-wider text-xs border-b border-line2 bg-canvas">
-          <tr>
-            <th className="px-4 py-3">Employee</th>
-            <th className="px-4 py-3">Week</th>
-            <th className="px-4 py-3 text-right">Hours</th>
-            <th className="px-4 py-3">Status</th>
-            <th className="px-4 py-3">Submitted</th>
-            <th className="px-4 py-3 text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.length === 0 && (
-            <tr><td colSpan="6" className="px-4 py-8 text-center text-ink2">No timesheets match.</td></tr>
-          )}
-          {items.map((t) => <Row key={t.id} t={t} onReview={() => { setReviewing(t); setNote(t.review_note || ""); }} />)}
-        </tbody>
-      </table>
+    <Panel bodyClassName="overflow-x-auto" testid="timesheets-table">
+      {items.length === 0 ? (
+        <EmptyState icon={FileText} title="No timesheets match">Try another status filter.</EmptyState>
+      ) : (
+        <table className="w-full text-sm">
+          <thead className={tableHead}>
+            <tr>
+              <th className="px-5 py-3">Engineer</th>
+              <th className="px-5 py-3">Week</th>
+              <th className="px-5 py-3 w-[26%]">Phase split</th>
+              <th className="px-5 py-3 text-right">Hours</th>
+              <th className="px-5 py-3">Status</th>
+              <th className="px-5 py-3">Submitted</th>
+              <th className="px-5 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((t) => (
+              <tr key={t.id} className="border-b border-line row-hover" data-testid={`ts-row-${t.id}`}>
+                <td className="px-5 py-3">
+                  <div className="font-medium">{t.employee_name}</div>
+                  <div className="text-xs text-ink2 font-mono">{t.employee_id}</div>
+                </td>
+                <td className="px-5 py-3 font-mono">{t.week_start}</td>
+                <td className="px-5 py-3"><PhaseBar split={weekSplit(t)} /></td>
+                <td className="px-5 py-3 text-right font-mono font-semibold">{t.total_hours}h</td>
+                <td className="px-5 py-3"><StatusTag status={t.status} /></td>
+                <td className="px-5 py-3 font-mono text-xs text-ink2">{t.submitted_at?.slice(0, 10) || "—"}</td>
+                <td className="px-5 py-3 text-right">
+                  <Button size="sm" variant="outline" className="rounded-lg" onClick={() => { setReviewing(t); setNote(t.review_note || ""); }} data-testid={`review-button-${t.id}`}>
+                    Review
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
 
-      <ReviewDialog reviewing={reviewing} note={note} setNote={setNote} onClose={() => setReviewing(null)} onAction={review} />
-    </div>
+      <Dialog open={!!reviewing} onOpenChange={(o) => { if (!o) setReviewing(null); }}>
+        <DialogContent className="rounded-2xl max-w-4xl max-h-[90vh] overflow-y-auto bg-white text-ink" data-testid="review-dialog">
+          <DialogHeader><DialogTitle className="font-heading">Review timesheet</DialogTitle></DialogHeader>
+          {reviewing && <ReviewBody reviewing={reviewing} note={note} setNote={setNote} activityMap={activityMap} />}
+          <ReviewFooter reviewing={reviewing} onAction={review} onClose={() => setReviewing(null)} />
+        </DialogContent>
+      </Dialog>
+    </Panel>
   );
 }
 
-function Row({ t, onReview }) {
+function ReviewBody({ reviewing, note, setNote, activityMap }) {
+  const split = weekSplit(reviewing);
   return (
-    <tr className="row-zebra border-b border-line" data-testid={`ts-row-${t.id}`}>
-      <td className="px-4 py-3">
-        <div className="font-medium">{t.employee_name}</div>
-        <div className="text-xs text-ink2 font-mono">{t.employee_id}</div>
-      </td>
-      <td className="px-4 py-3 font-mono">{t.week_start}</td>
-      <td className="px-4 py-3 text-right font-mono font-semibold">{t.total_hours}h</td>
-      <td className="px-4 py-3"><StatusTag status={t.status} /></td>
-      <td className="px-4 py-3 font-mono text-xs text-ink2">{t.submitted_at?.slice(0, 10) || "—"}</td>
-      <td className="px-4 py-3 text-right">
-        <Button size="sm" variant="outline" className="rounded-sm border-line2" onClick={onReview} data-testid={`review-button-${t.id}`}>
-          Review
-        </Button>
-      </td>
-    </tr>
-  );
-}
-
-function ReviewDialog({ reviewing, note, setNote, onClose, onAction }) {
-  return (
-    <Dialog open={!!reviewing} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="rounded-sm max-w-3xl max-h-[90vh] overflow-y-auto bg-white text-ink" data-testid="review-dialog">
-        <DialogHeader><DialogTitle className="font-heading text-ink">Review timesheet</DialogTitle></DialogHeader>
-        {reviewing && <ReviewBody reviewing={reviewing} note={note} setNote={setNote} />}
-        <ReviewFooter reviewing={reviewing} onAction={onAction} onClose={onClose} />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ReviewBody({ reviewing, note, setNote }) {
-  return (
-    <div className="space-y-4 text-sm">
+    <div className="space-y-5 text-sm">
       <div className="grid grid-cols-3 gap-4">
         <div>
-          <div className="overline">Employee</div>
+          <div className="overline">Engineer</div>
           <div className="mt-1 font-medium">{reviewing.employee_name}<div className="text-ink2 font-mono text-xs">{reviewing.employee_id}</div></div>
         </div>
         <div>
@@ -100,41 +106,50 @@ function ReviewBody({ reviewing, note, setNote }) {
         </div>
       </div>
 
+      <PhaseBar split={split} height={10} showLegend />
+
       <div>
         <div className="overline mb-2">Daily breakdown</div>
-        <table className="w-full border border-line2 text-sm">
-          <thead className="bg-canvas border-b border-line2">
-            <tr className="text-left text-ink2 uppercase tracking-wider text-xs">
-              <th className="px-3 py-2">Date</th>
-              <th className="px-3 py-2">Type</th>
-              <th className="px-3 py-2 text-right">Hours</th>
-              <th className="px-3 py-2">Tasks</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(reviewing.daily_entries || []).map((e) => (
-              <tr key={e.date} className="border-b border-line">
-                <td className="px-3 py-2 font-mono">{e.date}</td>
-                <td className="px-3 py-2 capitalize">{e.type}</td>
-                <td className="px-3 py-2 text-right font-mono">{e.hours}h</td>
-                <td className="px-3 py-2 whitespace-pre-wrap">{e.tasks || "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="border border-line rounded-xl overflow-hidden">
+          {(reviewing.daily_entries || []).map((e) => (
+            <div key={e.date} className="border-b border-line last:border-0 px-4 py-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono">{e.date}</span>
+                  <span className="capitalize text-ink2">{e.type}</span>
+                </div>
+                <span className="font-mono font-semibold">{e.hours}h</span>
+              </div>
+              {(e.allocations || []).length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {e.allocations.map((a, i) => (
+                    <div key={i} className="flex items-center gap-2 text-xs">
+                      <PhaseChip phase={a.phase} />
+                      <span className="font-mono font-semibold">{a.project_code || "—"}</span>
+                      <span>{activityMap[a.activity]?.label || a.activity}</span>
+                      {a.note && <span className="text-ink2 truncate">· {a.note}</span>}
+                      <span className="ml-auto font-mono">{a.hours}h</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {e.tasks && <div className="mt-1.5 text-ink2 whitespace-pre-wrap">{e.tasks}</div>}
+            </div>
+          ))}
+        </div>
       </div>
 
       {reviewing.notes && (
         <div>
-          <div className="overline">Employee notes</div>
-          <div className="mt-1 p-3 bg-canvas border border-line text-ink whitespace-pre-wrap text-sm">{reviewing.notes}</div>
+          <div className="overline">Engineer notes</div>
+          <div className="mt-1 p-3 bg-slate-50 border border-line rounded-lg whitespace-pre-wrap">{reviewing.notes}</div>
         </div>
       )}
 
       {reviewing.status === "pending" && (
         <div>
           <Label className="overline">Review note (optional)</Label>
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} className="mt-2 rounded-sm" rows={3} data-testid="review-note-input" />
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} className="mt-2 rounded-lg" rows={3} data-testid="review-note-input" />
         </div>
       )}
     </div>
@@ -146,16 +161,16 @@ function ReviewFooter({ reviewing, onAction, onClose }) {
   if (reviewing.status !== "pending") {
     return (
       <DialogFooter>
-        <Button variant="outline" className="rounded-sm" onClick={onClose}>Close</Button>
+        <Button variant="outline" className="rounded-lg" onClick={onClose}>Close</Button>
       </DialogFooter>
     );
   }
   return (
     <DialogFooter>
-      <Button variant="outline" className="rounded-sm border-warn text-warn hover:bg-warn-bg" onClick={() => onAction("reject")} data-testid="reject-button">
+      <Button variant="outline" className="rounded-lg border-warn/40 text-warn hover:bg-warn-bg" onClick={() => onAction("reject")} data-testid="reject-button">
         <XCircle size={16} className="mr-2" /> Reject
       </Button>
-      <Button className="rounded-sm btn-primary text-white" onClick={() => onAction("approve")} data-testid="approve-button">
+      <Button className="rounded-lg btn-primary" onClick={() => onAction("approve")} data-testid="approve-button">
         <CheckCircle size={16} className="mr-2" /> Approve
       </Button>
     </DialogFooter>
